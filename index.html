@@ -1,0 +1,264 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Play, Timer, RotateCcw, ShieldAlert, CheckCircle2, Settings } from 'lucide-react';
+
+const GRID_WIDTH = 30;
+const GRID_HEIGHT = 10;
+
+export default function MemorySnakeApp() {
+  // Game States: 'idle', 'memorizing', 'playing', 'error', 'won'
+  const [gameState, setGameState] = useState('idle');
+  const [path, setPath] = useState([]);
+  const [progress, setProgress] = useState(0);
+  const [memoTime, setMemoTime] = useState(10);
+  const [timeLeft, setTimeLeft] = useState(0);
+  const [wrongTile, setWrongTile] = useState(null);
+  const [stats, setStats] = useState({ attempts: 0, wins: 0 });
+
+  const boardRef = useRef(null);
+
+  // Generate a random continuous snake path from x=0 to x=GRID_WIDTH-1
+  const generatePath = useCallback(() => {
+    const newPath = [];
+    const visited = new Set();
+    
+    let x = 0;
+    let y = Math.floor(Math.random() * GRID_HEIGHT);
+
+    const add = (px, py) => {
+      newPath.push({ x: px, y: py });
+      visited.add(`${px},${py}`);
+    };
+    
+    add(x, y);
+    let lastDir = 'right';
+
+    while (x < GRID_WIDTH - 1) {
+      const options = [];
+      
+      // Right is always preferred to advance the snake
+      if (!visited.has(`${x + 1},${y}`)) options.push('right');
+      
+      // Up/Down allowed if we don't immediately reverse or hit edges
+      if (y > 0 && !visited.has(`${x},${y - 1}`) && lastDir !== 'down') options.push('up');
+      if (y < GRID_HEIGHT - 1 && !visited.has(`${x},${y + 1}`) && lastDir !== 'up') options.push('down');
+
+      // Fallback if somehow stuck (shouldn't happen with these rules, but safe)
+      if (options.length === 0) options.push('right');
+
+      let dir;
+      // 60% chance to force a right move if available, to ensure it reaches the end smoothly
+      if (options.includes('right') && Math.random() < 0.6) {
+        dir = 'right';
+      } else {
+        dir = options[Math.floor(Math.random() * options.length)];
+      }
+
+      if (dir === 'right') x++;
+      else if (dir === 'up') y--;
+      else if (dir === 'down') y++;
+
+      lastDir = dir;
+      add(x, y);
+    }
+    
+    return newPath;
+  }, []);
+
+  const startGame = useCallback((isNewGame = true) => {
+    if (isNewGame) {
+      setPath(generatePath());
+      setStats(s => ({ ...s, attempts: 0 }));
+    } else {
+      setStats(s => ({ ...s, attempts: s.attempts + 1 }));
+    }
+    
+    setProgress(0);
+    setWrongTile(null);
+    setGameState('memorizing');
+    setTimeLeft(memoTime);
+
+    // Scroll to the left to show the start of the snake
+    if (boardRef.current) {
+        boardRef.current.scrollLeft = 0;
+    }
+  }, [generatePath, memoTime]);
+
+  // Timer Effect for Memorization Phase
+  useEffect(() => {
+    let timer;
+    if (gameState === 'memorizing' && timeLeft > 0) {
+      timer = setTimeout(() => setTimeLeft(t => t - 1), 1000);
+    } else if (gameState === 'memorizing' && timeLeft === 0) {
+      setGameState('playing');
+    }
+    return () => clearTimeout(timer);
+  }, [gameState, timeLeft]);
+
+  const handleTileClick = (x, y) => {
+    if (gameState !== 'playing') return;
+
+    const expectedNode = path[progress];
+    
+    if (expectedNode.x === x && expectedNode.y === y) {
+      // Correct Move
+      const newProgress = progress + 1;
+      setProgress(newProgress);
+      
+      if (newProgress === path.length) {
+        setGameState('won');
+        setStats(s => ({ ...s, wins: s.wins + 1 }));
+      }
+    } else {
+      // Wrong Move
+      setWrongTile({ x, y });
+      setGameState('error');
+      
+      // Wait slightly, then restart the memorization phase for the SAME path
+      setTimeout(() => {
+        startGame(false);
+      }, 1500);
+    }
+  };
+
+  const getTileStyle = (x, y) => {
+    const isPathNode = path.some(p => p.x === x && p.y === y);
+    const pathIndex = path.findIndex(p => p.x === x && p.y === y);
+    const isRevealed = pathIndex !== -1 && pathIndex < progress;
+    const isWrong = wrongTile?.x === x && wrongTile?.y === y;
+    const isStart = path.length > 0 && path[0].x === x && path[0].y === y;
+
+    if (isWrong) return 'bg-red-500 border border-red-400 shadow-[0_0_15px_rgba(239,68,68,0.7)] z-10 scale-110';
+    
+    if (gameState === 'memorizing') {
+      if (isStart) return 'bg-yellow-400 border border-yellow-300 shadow-[0_0_10px_rgba(250,204,21,0.5)]';
+      if (isPathNode) return 'bg-cyan-400 border border-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.3)] transition-all duration-300';
+    } else if (gameState === 'playing' || gameState === 'won') {
+      if (isRevealed) {
+          if (pathIndex === 0) return 'bg-yellow-400 border border-yellow-300 shadow-[0_0_10px_rgba(250,204,21,0.5)]';
+          return 'bg-emerald-400 border border-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.4)] transition-all duration-200';
+      }
+    }
+    
+    // Default tile
+    return 'bg-slate-700/50 border border-slate-600 hover:bg-slate-600/50 transition-colors cursor-pointer';
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-900 text-slate-100 font-sans flex flex-col items-center py-8 px-4">
+      {/* Header & Controls */}
+      <div className="max-w-4xl w-full bg-slate-800 rounded-2xl p-6 shadow-xl mb-8 border border-slate-700/50">
+        <div className="flex flex-col md:flex-row justify-between items-center gap-6">
+          
+          <div>
+            <h1 className="text-3xl font-bold bg-gradient-to-r from-cyan-400 to-emerald-400 bg-clip-text text-transparent flex items-center gap-2">
+              Memory Snake
+            </h1>
+            <p className="text-slate-400 text-sm mt-1">Memorize the path. Trace it exactly.</p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <div className="flex items-center gap-2 bg-slate-900/50 px-4 py-2 rounded-lg border border-slate-700">
+              <Settings size={18} className="text-slate-400" />
+              <label className="text-sm text-slate-300">Memory Time:</label>
+              <input 
+                type="number" 
+                min="3" 
+                max="60"
+                value={memoTime}
+                onChange={(e) => setMemoTime(Math.max(3, parseInt(e.target.value) || 10))}
+                disabled={gameState !== 'idle' && gameState !== 'won'}
+                className="w-16 bg-slate-800 text-center border border-slate-600 rounded p-1 focus:outline-none focus:border-cyan-400 disabled:opacity-50"
+              />
+              <span className="text-slate-400 text-sm">s</span>
+            </div>
+
+            <button
+              onClick={() => startGame(true)}
+              className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-white px-6 py-2.5 rounded-lg font-medium transition-all transform active:scale-95 shadow-lg"
+            >
+              {gameState === 'idle' || gameState === 'won' ? (
+                <><Play size={18} /> Start New Game</>
+              ) : (
+                <><RotateCcw size={18} /> Restart</>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Status Bar */}
+        <div className="mt-6 flex items-center justify-between bg-slate-900/80 rounded-xl p-4 border border-slate-700">
+          <div className="flex items-center gap-3">
+            {gameState === 'idle' && <span className="text-slate-400 flex items-center gap-2"><Play size={18}/> Ready to start</span>}
+            {gameState === 'memorizing' && (
+              <span className="text-cyan-400 flex items-center gap-2 font-medium animate-pulse">
+                <Timer size={18} /> Memorize! Time left: {timeLeft}s
+              </span>
+            )}
+            {gameState === 'playing' && (
+              <span className="text-emerald-400 flex items-center gap-2 font-medium">
+                <CheckCircle2 size={18} /> Trace the path!
+              </span>
+            )}
+            {gameState === 'error' && (
+              <span className="text-red-400 flex items-center gap-2 font-medium">
+                <ShieldAlert size={18} /> Wrong move! Restarting sequence...
+              </span>
+            )}
+            {gameState === 'won' && (
+              <span className="text-yellow-400 flex items-center gap-2 font-bold text-lg">
+                🎉 Perfect! You remembered the path!
+              </span>
+            )}
+          </div>
+
+          <div className="text-sm text-slate-400 flex gap-4 font-mono">
+            <span>Mistakes: <span className="text-red-400">{stats.attempts}</span></span>
+            <span>Wins: <span className="text-emerald-400">{stats.wins}</span></span>
+          </div>
+        </div>
+      </div>
+
+      {/* Game Board Container - Scrollable for smaller screens */}
+      <div 
+        ref={boardRef}
+        className="w-full max-w-[100vw] overflow-x-auto pb-4 px-4 custom-scrollbar flex justify-center"
+      >
+        <div 
+          className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/50 backdrop-blur-sm"
+          style={{ 
+            display: 'grid', 
+            gridTemplateColumns: `repeat(${GRID_WIDTH}, minmax(1.5rem, 1fr))`,
+            gap: '3px',
+            width: 'fit-content'
+          }}
+        >
+          {Array.from({ length: GRID_HEIGHT }).map((_, y) => (
+            Array.from({ length: GRID_WIDTH }).map((_, x) => (
+              <div
+                key={`${x}-${y}`}
+                onClick={() => handleTileClick(x, y)}
+                className={`w-6 h-6 sm:w-8 sm:h-8 rounded-sm ${getTileStyle(x, y)}`}
+                style={{
+                  transition: 'background-color 0.2s, transform 0.2s',
+                }}
+              />
+            ))
+          ))}
+        </div>
+      </div>
+      
+      {/* Instructions Overlay if Idle */}
+      {gameState === 'idle' && (
+        <div className="max-w-2xl text-center mt-8 text-slate-400 bg-slate-800/50 p-6 rounded-xl border border-slate-700/50">
+          <h3 className="text-lg font-semibold text-slate-200 mb-2">How to Play</h3>
+          <ul className="text-sm space-y-2 inline-block text-left">
+            <li>1. A snake path will appear starting from the yellow tile on the left.</li>
+            <li>2. You have a few seconds to memorize the entire path.</li>
+            <li>3. When it disappears, click the tiles in the exact order to trace the path to the end.</li>
+            <li>4. If you make a mistake, you'll have to memorize the same path again!</li>
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
